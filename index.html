@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>RecipeHub — Easy 5-Min Fluffy Buttermilk Pancakes</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ctext y='52' font-size='50'%3E%F0%9F%A5%9E%3C/text%3E%3C/svg%3E"
+    />
+    <meta
+      name="description"
+      content="RecipeHub: hot single pancakes in your area. Totally normal, completely trustworthy 5-minute pancake recipe."
+    />
+    <link rel="stylesheet" href="./styles.css" />
+    <style>
+      /* Click-only Roast HUD & Gentle/Spicy Level Toggle */
+      #roast-level-bar {
+        position: fixed;
+        bottom: 18px;
+        left: 16px;
+        z-index: 1500;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.45rem;
+        background: #fffdf0;
+        color: #111;
+        border: 3px solid #000;
+        box-shadow: 4px 4px 0 #000;
+        padding: 0.35rem 0.6rem;
+        font-size: 0.75rem;
+        font-weight: 800;
+      }
+      #roast-level-bar button {
+        border: 2px solid #000;
+        background: #f5ff00;
+        color: #000;
+        font-size: 0.72rem;
+        font-weight: 900;
+        padding: 0.22rem 0.55rem;
+        cursor: pointer;
+        text-transform: uppercase;
+      }
+      #roast-level-bar button.is-gentle {
+        background: #00e5ff;
+      }
+      #roast-level-bar button.is-spicy {
+        background: #ff2e93;
+        color: #fff;
+      }
+      #roast-hud {
+        position: fixed;
+        top: 16px;
+        left: 50%;
+        transform: translateX(-50%) translateY(-10px);
+        z-index: 1600;
+        max-width: min(460px, calc(100vw - 24px));
+        background: #000;
+        color: #f5ff00;
+        border: 3px solid #ff2e93;
+        box-shadow: 6px 6px 0 #00e5ff;
+        padding: 0.65rem 1rem;
+        font-size: 0.88rem;
+        font-weight: 800;
+        text-align: center;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.18s ease, transform 0.18s ease;
+      }
+      #roast-hud.visible {
+        opacity: 1;
+        transform: translateX(-50%) translateY(0);
+      }
+      #roast-hud.gentle {
+        background: #fffdf0;
+        color: #141414;
+        border-color: #000;
+        box-shadow: 5px 5px 0 #00e5ff;
+      }
+      body[data-surrender="true"] #roast-level-bar,
+      body[data-surrender="true"] #roast-hud {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body data-stage="0" data-theme="light">
+    <!-- SAFE SHAKE ARCHITECTURE: only #shake-root / #tilt-inner transform — NEVER html or body! -->
+    <div id="shake-root">
+      <div id="tilt-inner">
+        <!-- Main application root mounted by src/main.js -->
+        <div id="app"></div>
+      </div>
+    </div>
+
+    <!-- Dedicated fixed overlays live OUTSIDE #shake-root so fixed positioning & hits never break -->
+    <div id="overlay-root"></div>
+    <div id="toast-root" aria-live="polite"></div>
+    <div id="cursor-root" aria-hidden="true"></div>
+    <div id="flash-overlay" aria-hidden="true">
+      <div class="flash-message">Your eyes needed this ☀️</div>
+    </div>
+
+    <!-- Click-only Roast HUD & Mode Toggle -->
+    <div id="roast-hud" role="status" aria-live="polite"></div>
+    <div id="roast-level-bar" aria-label="Roast level control">
+      <span>Roast:</span>
+      <button id="roast-toggle-btn" type="button" class="is-spicy" aria-pressed="true">
+        🌶️ Spicy
+      </button>
+    </div>
+
+    <script type="module" src="./src/main.js"></script>
+    <script>
+      (function () {
+        'use strict';
+
+        // Roast pools: playful UI/click humor only.
+        // Spicy-only cooldown lines fire at most once every 60 seconds and NEVER in Gentle mode.
+        var ROASTS = {
+          gentle: [
+            'Plot twist: the recipe is shy today.',
+            'Nice click! Too bad this button is dramatic.',
+            'Friendly reminder: pancakes take patience.',
+            'That click had main character energy.',
+            'Almost got it! Try bribing the browser with syrup.'
+          ],
+          core: [
+            'Your talent is still buffering.',
+            "The world wasn't ready for this, and neither was I.",
+            'Did you make this with your eyes closed?',
+            'Your keyboard deserves an apology.',
+            'Somewhere, a designer just resigned after seeing this.',
+            "You should've kept this as a dream.",
+            'Who gave you permission to create things?'
+          ],
+          spicyCooldown: [
+            'Even your existence has better UI than this 😭',
+            'Bro clicked that with full confidence and zero aim 💀',
+            'Your mouse just filed a restraining order 🖱️😭',
+            '404: good clicking decisions not found.'
+          ],
+          highRage: [
+            'Your mouse is begging for a break right now.',
+            'Rage meter is cooking harder than the skillet.',
+            'Bro is really fighting HTML at full power 💀',
+            'Even your existence has better UI than this 😭',
+            'Your keyboard deserves an apology.'
+          ],
+          idle15s: [
+            'Oh look, you returned just to miss another click.',
+            'Back from touching grass? Your talent is still buffering.',
+            "You paused for 15 seconds and STILL clicked that? 😭",
+            'Even your existence has better UI than this 😭'
+          ]
+        };
+
+        var roastLevel = 'spicy'; // 'gentle' | 'spicy'
+        var COOLDOWN_MS = 60000;
+        var IDLE_MS = 15000;
+        var lastCooldownAt = 0;
+        var lastActivityAt = Date.now();
+        var hideTimer = null;
+
+        var hud = document.getElementById('roast-hud');
+        var toggleBtn = document.getElementById('roast-toggle-btn');
+        if (!hud || !toggleBtn) return;
+
+        function getCurrentRage() {
+          var widget = document.querySelector('.rage-widget');
+          if (!widget) return 0;
+          var match = (widget.textContent || '').match(/(\d+)%/);
+          return match ? parseInt(match[1], 10) : 0;
+        }
+
+        function pickRandom(list) {
+          return list[Math.floor(Math.random() * list.length)];
+        }
+
+        function isCooldownLine(line) {
+          return ROASTS.spicyCooldown.indexOf(line) !== -1;
+        }
+
+        function chooseRoast(idleDuration, rage) {
+          if (roastLevel === 'gentle') {
+            return pickRandom(ROASTS.gentle);
+          }
+
+          var now = Date.now();
+          var canUseCooldown = now - lastCooldownAt >= COOLDOWN_MS;
+          var pool;
+
+          if (idleDuration >= IDLE_MS) {
+            pool = ROASTS.idle15s;
+          } else if (rage >= 60) {
+            pool = ROASTS.highRage;
+          } else if (canUseCooldown && Math.random() < 0.35) {
+            pool = ROASTS.spicyCooldown;
+          } else {
+            pool = ROASTS.core;
+          }
+
+          // Respect the 60-second cooldown for Spicy-only special lines
+          if (!canUseCooldown) {
+            var filtered = pool.filter(function (line) {
+              return !isCooldownLine(line);
+            });
+            pool = filtered.length > 0 ? filtered : ROASTS.core;
+          }
+
+          var chosen = pickRandom(pool);
+          if (isCooldownLine(chosen)) {
+            lastCooldownAt = now;
+          }
+          return chosen;
+        }
+
+        function showRoast(message) {
+          if (document.body.dataset.surrender === 'true') return;
+          hud.textContent = message;
+          hud.classList.toggle('gentle', roastLevel === 'gentle');
+          hud.classList.add('visible');
+          clearTimeout(hideTimer);
+          hideTimer = setTimeout(function () {
+            hud.classList.remove('visible');
+          }, 4200);
+        }
+
+        function updateToggleUI() {
+          var isSpicy = roastLevel === 'spicy';
+          toggleBtn.textContent = isSpicy ? '🌶️ Spicy' : '😇 Gentle';
+          toggleBtn.className = isSpicy ? 'is-spicy' : 'is-gentle';
+          toggleBtn.setAttribute('aria-pressed', String(isSpicy));
+        }
+
+        toggleBtn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          roastLevel = roastLevel === 'spicy' ? 'gentle' : 'spicy';
+          updateToggleUI();
+          showRoast(
+            roastLevel === 'spicy'
+              ? 'Roast level set to SPICY 🌶️ (click anywhere to get roasted)'
+              : 'Roast level set to GENTLE 😇 (Spicy lines disabled)'
+          );
+          lastActivityAt = Date.now();
+        });
+
+        // Track idle time without ever auto-triggering roasts.
+        // Note: intentionally exclude mousemove so moving to click after being idle
+        // for 15s still qualifies for the idle15s click roast pool.
+        ['keydown', 'scroll', 'touchstart'].forEach(function (evt) {
+          window.addEventListener(
+            evt,
+            function () {
+              lastActivityAt = Date.now();
+            },
+            { passive: true }
+          );
+        });
+
+        // STRICTLY CLICK-ONLY: roasts trigger ONLY when the user clicks something
+        document.addEventListener('click', function (e) {
+          if (e.target && e.target.closest && e.target.closest('#roast-level-bar')) {
+            return;
+          }
+          var now = Date.now();
+          var idleDuration = now - lastActivityAt;
+          lastActivityAt = now;
+
+          var rage = getCurrentRage();
+          showRoast(chooseRoast(idleDuration, rage));
+        });
+      })();
+    </script>
+  </body>
+</html>
